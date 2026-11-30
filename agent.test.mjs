@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { brief, diff, build, needsAnalyst, summarisePairs, MIN_LIQ } from './agent.mjs';
-import { makeTools, collect, ungrounded, usMarketOpen } from './analyst.mjs';
+import Anthropic from '@anthropic-ai/sdk';
+import { makeTools, collect, ungrounded, usMarketOpen, analyse } from './analyst.mjs';
 
 const tok = (o) => ({ symbol: 'AAAc', name: 'Aaa Inc.', supply: 100, multiplier: 1, nav: 0, paused: [], price: 0, chg24: 0, vol24: 0, value: 0, gap: null, ...o });
 const raw = () => [
@@ -105,4 +106,43 @@ test('analyst runs on news or after a day, not otherwise', () => {
   assert.equal(needsAnalyst(build(r, one, '2026-12-01T06:00:00Z'), one), true);
   r[0].total_supply = 200;
   assert.equal(needsAnalyst(build(r, one, '2026-11-30T06:00:00Z'), one), true);
+});
+
+// A stand-in for the API that drives the real tool wrappers the way the model would.
+const script = (calls, log = []) => ({
+  log,
+  beta: { messages: { toolRunner: async (p) => {
+    log.push(p);
+    const run = (name, input) => p.tools.find((x) => x.name === name).run(input);
+    for (const [name, input] of calls) log.push(run(name, input));
+    return { stop_reason: 'end_turn' };
+  } } },
+});
+
+test('a full analyst session: a bad figure is refused, the corrected brief is published', async () => {
+  const data = build(raw(), null, '2026-11-30T00:00:00Z', summarisePairs([pair('0xAA')]));
+  const good = { headline: 'AAAc is worth $1,100', points: ['It trades near $11.', 'That is 10% above its $10 reference value.', 'Volume was $500.'] };
+  const fake = script([['get_overview', {}], ['get_stock', { symbol: 'nope' }], ['publish_brief', { ...good, headline: 'AAAc is worth $9 million' }], ['publish_brief', good]]);
+  const res = await analyse(data, null, fake);
+  assert.match(fake.log[2], /^Error: No tokenized stock/);
+  assert.ok(fake.log[3].startsWith('Error: These figures match no tool result: $9 million'));
+  assert.equal(res.headline, good.headline);
+  assert.deepEqual(res.steps.map((s) => s.tool), ['get_overview', 'publish_brief']);
+  assert.equal(fake.log[0].tools.at(-1).name, 'web_search');
+  assert.equal(fake.log[0].fallbacks, 'default');
+  await assert.rejects(analyse(data, null, script([['get_overview', {}]])), /without publishing/);
+});
+
+test('a rejected request is retried once without web search; other errors are not', async () => {
+  const data = build(raw(), null, '2026-11-30T00:00:00Z', summarisePairs([pair('0xAA')]));
+  const good = { headline: 'AAAc is worth $1,100', points: ['It trades near $11.', 'Supply is 100 tokens.', 'Volume was $500.'] };
+  const ok = script([['get_overview', {}], ['publish_brief', good]]);
+  let n = 0;
+  const flaky = { beta: { messages: { toolRunner: (p) => { if (!n++) throw new Anthropic.BadRequestError(400, { error: { message: 'web search is not enabled' } }, 'web search is not enabled', new Headers()); return ok.beta.messages.toolRunner(p); } } } };
+  const res = await analyse(data, null, flaky);
+  assert.equal(res.web_search, false);
+  assert.equal(ok.log[0].tools.some((x) => x.name === 'web_search'), false);
+  assert.equal('fallbacks' in ok.log[0], false);
+  const down = { beta: { messages: { toolRunner: () => { throw new Anthropic.AuthenticationError(401, {}, 'bad key', new Headers()); } } } };
+  await assert.rejects(analyse(data, null, down), Anthropic.AuthenticationError);
 });

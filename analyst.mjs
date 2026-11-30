@@ -184,27 +184,37 @@ const schemas = {
 };
 
 export async function analyse(data, prev, client = new Anthropic()) {
-  const { tools, out } = makeTools(data, prev);
-  const runnable = Object.entries(schemas).map(([name, [description, properties, required]]) =>
-    betaTool({
-      name,
-      description,
-      inputSchema: { type: 'object', properties, required, additionalProperties: false },
-      // Errors go back to the model as text so it can correct itself.
-      run: (input) => { try { return JSON.stringify(tools[name](input)); } catch (e) { return `Error: ${e.message}`; } },
-    }),
-  );
-  const final = await client.beta.messages.toolRunner({
-    model: MODEL,
-    max_tokens: 16000,
-    max_iterations: 20,
-    output_config: { effort: 'high' },
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default', // if a safety classifier declines, the API retries on a fallback model
-    system: SYSTEM,
-    tools: [...runnable, { type: 'web_search_20260209', name: 'web_search', max_uses: 5 }],
-    messages: [{ role: 'user', content: `Write the brief for the run at ${data.generated_at}.` }],
-  });
-  if (!out.brief) throw new Error(`analyst stopped without publishing (stop_reason: ${final.stop_reason})`);
-  return { ...out.brief, steps: out.steps, written_at: data.generated_at };
+  // full = with web search and the refusal fallback. Both depend on account settings, so a
+  // request the API rejects outright is retried once without them rather than losing the brief.
+  const attempt = async (full) => {
+    const { tools, out } = makeTools(data, prev);
+    const runnable = Object.entries(schemas).map(([name, [description, properties, required]]) =>
+      betaTool({
+        name,
+        description,
+        inputSchema: { type: 'object', properties, required, additionalProperties: false },
+        // Errors go back to the model as text so it can correct itself.
+        run: (input) => { try { return JSON.stringify(tools[name](input ?? {})); } catch (e) { return `Error: ${e.message}`; } },
+      }),
+    );
+    const final = await client.beta.messages.toolRunner({
+      model: MODEL,
+      max_tokens: 16000,
+      max_iterations: 20,
+      output_config: { effort: 'high' },
+      system: SYSTEM,
+      tools: full ? [...runnable, { type: 'web_search_20260209', name: 'web_search', max_uses: 5 }] : runnable,
+      ...(full ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
+      messages: [{ role: 'user', content: `Write the brief for the run at ${data.generated_at}.` }],
+    });
+    if (!out.brief) throw new Error(`analyst stopped without publishing (stop_reason: ${final.stop_reason})`);
+    return { ...out.brief, steps: out.steps, web_search: full, written_at: data.generated_at };
+  };
+  try {
+    return await attempt(true);
+  } catch (e) {
+    if (!(e instanceof Anthropic.BadRequestError || e instanceof Anthropic.PermissionDeniedError)) throw e;
+    console.error(`Full request rejected (${e.message}); retrying without web search.`);
+    return attempt(false);
+  }
 }
