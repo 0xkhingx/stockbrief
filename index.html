@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockbrief: tokenized stocks on Base, in plain English</title>
+<meta name="description" content="An agent that reads onchain data for tokenized stocks on Base and writes plain-English briefs. Read-only. No trading.">
+<style>
+  :root { --blue:#0000FF; --ink:#111111; --mute:#6F6F6F; --line:#DDE3E9; --wash:#f8f8f8; --tint:#D1D7FF;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#fff; color:var(--ink); font:16px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
+  main, header, footer { max-width:1040px; margin:0 auto; padding:0 16px; }
+  a { color:var(--blue); }
+  :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  header { display:flex; align-items:center; gap:10px; padding-top:20px; padding-bottom:20px; }
+  .mark { width:18px; height:18px; background:var(--blue); }
+  .name { font-weight:600; letter-spacing:-.01em; }
+  .tag, .label, time, .sym, th, .stat b { font-family:var(--mono); }
+  .tag { margin-left:auto; font-size:12px; color:var(--mute); text-transform:uppercase; }
+  h1 { font-size:clamp(40px, 9vw, 88px); line-height:.95; letter-spacing:-.04em; font-weight:500; margin:48px 0 20px; text-wrap:balance; }
+  h1 em { font-style:normal; color:var(--blue); }
+  .sub { font-size:20px; color:var(--mute); max-width:38em; margin:0 0 40px; }
+  .label { font-size:12px; text-transform:uppercase; color:var(--mute); margin:0 0 12px; }
+  section { border-top:1px solid var(--line); padding:32px 0 48px; }
+  h2 { font-size:32px; letter-spacing:-.03em; font-weight:500; margin:0 0 20px; }
+  .lead { background:var(--blue); color:#fff; padding:28px; }
+  .lead .label { color:var(--tint); }
+  .lead p { font-size:clamp(18px, 2.6vw, 24px); line-height:1.35; letter-spacing:-.01em; margin:0 0 12px; max-width:34em; }
+  .lead p:last-child { margin:0; }
+  .stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:1px; background:var(--line); border:1px solid var(--line); margin-top:16px; }
+  .stat { background:#fff; padding:16px; }
+  .stat b { display:block; font-size:clamp(24px, 5vw, 40px); font-weight:500; letter-spacing:-.03em; }
+  .stat span { color:var(--mute); font-size:14px; }
+  ol.feed { list-style:none; margin:0; padding:0; }
+  .feed li { display:grid; grid-template-columns:120px 1fr; gap:16px; padding:14px 0; border-top:1px solid var(--line); }
+  .feed li:first-child { border-top:0; }
+  time { font-size:13px; color:var(--mute); padding-top:2px; }
+  input { width:100%; font:inherit; padding:14px 16px; border:1px solid var(--ink); border-radius:0; background:#fff; color:var(--ink); margin-bottom:8px; }
+  details { border-top:1px solid var(--line); }
+  summary { display:grid; grid-template-columns:28px 90px 1fr auto; gap:12px; align-items:center; padding:12px 0; cursor:pointer; list-style:none; }
+  summary::-webkit-details-marker { display:none; }
+  summary:hover .sym { color:var(--blue); }
+  summary img, .noicon { width:28px; height:28px; border-radius:50%; background:var(--wash); }
+  .sym { font-weight:600; }
+  .co { color:var(--mute); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sup { font-family:var(--mono); font-size:14px; text-align:right; white-space:nowrap; }
+  .body { background:var(--wash); padding:16px; margin-bottom:12px; }
+  .body p { margin:0 0 10px; max-width:44em; }
+  .body a { font-family:var(--mono); font-size:13px; word-break:break-all; }
+  .empty { color:var(--mute); padding:24px 0; }
+  button { font:inherit; font-family:var(--mono); font-size:13px; text-transform:uppercase; background:#fff; color:var(--ink); border:1px solid var(--ink); padding:12px 16px; margin-top:16px; cursor:pointer; }
+  button:hover { background:var(--ink); color:#fff; }
+  footer { border-top:1px solid var(--line); padding-top:24px; padding-bottom:48px; color:var(--mute); font-size:13px; }
+  footer p { max-width:60em; margin:0 0 8px; }
+  @media (max-width:560px) {
+    .feed li { grid-template-columns:1fr; gap:2px; }
+    summary { grid-template-columns:28px 76px 1fr; } .sup { grid-column:2 / -1; text-align:left; color:var(--mute); }
+    .stat { padding:12px; }
+  }
+</style>
+</head>
+<body>
+<header><span class="mark" aria-hidden="true"></span><span class="name">Stockbrief</span><span class="tag">Read-only agent on Base</span></header>
+<main>
+  <h1>Tokenized stocks, <em>explained plainly.</em></h1>
+  <p class="sub">An agent reads the onchain record of every tokenized stock on Base every six hours and writes down what changed, in words anyone can follow.</p>
+
+  <div class="lead" aria-live="polite">
+    <p class="label" id="when">Latest brief</p>
+    <div id="lead"><p>Loading the latest brief…</p></div>
+  </div>
+  <div class="stats" id="stats"></div>
+
+  <section style="margin-top:48px">
+    <p class="label">What changed</p>
+    <h2>Feed</h2>
+    <ol class="feed" id="feed"></ol>
+    <button id="more" hidden>Show older</button>
+  </section>
+
+  <section>
+    <p class="label">Every stock</p>
+    <h2>Briefs</h2>
+    <label class="label" for="q">Search by ticker or company</label>
+    <input id="q" type="search" placeholder="NVDA, Tesla, Coinbase…" autocomplete="off">
+    <div id="list"></div>
+    <button id="all" hidden></button>
+  </section>
+</main>
+<footer>
+  <p>Stockbrief is an independent project. It is not affiliated with or endorsed by Coinbase or Base. Data comes from the public Tokenized Stocks API and is shown as published.</p>
+  <p>Information only. Nothing here is financial advice, an offer, or a recommendation to buy, hold or sell any tokenized stock. Stockbrief holds no funds and executes no trades. Tokenized stocks are not available to persons in the U.S.</p>
+</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+// All API text goes in through textContent, never innerHTML.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const num = (x) => x.toLocaleString('en-US', { maximumFractionDigits: 0 });
+
+fetch('data.json', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((d) => {
+  $('when').textContent = 'Latest brief · ' + new Date(d.generated_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  $('lead').replaceChildren(...d.lead.map((s) => el('p', s)));
+  $('stats').replaceChildren(...[[d.counts.registered, 'stocks registered'], [d.counts.live, 'with tokens in circulation'], [d.counts.priced, 'with a reference value']]
+    .map(([n, l]) => { const s = el('div', null, 'stat'); s.append(el('b', num(n)), el('span', l)); return s; }));
+
+  let shown = 8;
+  const feed = () => {
+    $('feed').replaceChildren(...d.events.slice(0, shown).map((e) => { const li = el('li'); const t = el('time', day(e.at)); t.dateTime = e.at; li.append(t, el('span', e.text)); return li; }));
+    $('more').hidden = shown >= d.events.length;
+  };
+  $('more').onclick = () => { shown += 20; feed(); };
+  feed();
+
+  let cap = 25;
+  const list = () => {
+    const q = $('q').value.trim().toLowerCase();
+    const hit = d.tokens.filter((t) => !q || t.symbol.toLowerCase().includes(q) || t.name.toLowerCase().includes(q));
+    $('list').replaceChildren(...(hit.length ? hit.slice(0, cap).map(row) : [el('p', 'No tokenized stock matches that. Try a ticker like TSLA.', 'empty')]));
+    $('all').hidden = hit.length <= cap;
+    $('all').textContent = `Show all ${hit.length}`;
+  };
+  const row = (t) => {
+    const det = el('details'), sum = el('summary');
+    let icon = el('span', null, 'noicon');
+    if (t.icon.startsWith('https://')) { icon = el('img'); icon.src = t.icon; icon.alt = ''; icon.loading = 'lazy'; icon.onerror = () => icon.replaceWith(el('span', null, 'noicon')); }
+    sum.append(icon, el('span', t.symbol, 'sym'), el('span', t.name, 'co'), el('span', t.supply ? num(t.supply) + ' tokens' : 'not minted yet', 'sup'));
+    const body = el('div', null, 'body'), a = el('a', t.address);
+    a.href = 'https://basescan.org/address/' + encodeURIComponent(t.address); a.rel = 'noopener'; a.target = '_blank';
+    body.append(el('p', t.brief), a);
+    det.append(sum, body);
+    return det;
+  };
+  $('q').oninput = () => { cap = 25; list(); };
+  $('all').onclick = () => { cap = Infinity; list(); };
+  list();
+}).catch(() => { $('lead').replaceChildren(el('p', 'The latest brief could not be loaded. Refresh in a moment.')); });
+</script>
+</body>
+</html>
