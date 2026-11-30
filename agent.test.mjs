@@ -1,6 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { brief, diff, build } from './agent.mjs';
+import { brief, diff, build, needsAnalyst } from './agent.mjs';
+import { makeTools } from './analyst.mjs';
+
+test('analyst tools read the snapshot and reject a bad brief', () => {
+  const raw = [
+    { symbol: 'AAAc', name: 'Aaa', contract_address: '0x1', total_supply: 100, multiplier: 1, first_mint_date: '2026-11-24T11:00:00Z' },
+    { symbol: 'BBBc', name: 'Bbb', contract_address: '0x2', total_supply: 5, multiplier: 8 },
+    { symbol: 'CCCc', name: 'Ccc', contract_address: '0x3' },
+  ];
+  const data = build(raw, null, '2026-11-30T00:00:00Z');
+  const { tools, out } = makeTools(data, null);
+  assert.deepEqual(tools.list_stocks({ sort: 'multiplier' }).map((t) => t.symbol), ['BBBc', 'AAAc']);
+  assert.equal(tools.get_stock({ symbol: 'bbbc' }).multiplier, 8);
+  assert.throws(() => tools.get_stock({ symbol: 'ZZZc' }), /No tokenized stock/);
+  assert.equal(tools.get_changes().counts.live, 2);
+  const ok = { headline: 'h', paragraphs: ['a', 'b'] };
+  assert.throws(() => tools.publish_brief({ ...ok, paragraphs: ['a'] }), /2-5/);
+  assert.throws(() => tools.publish_brief({ ...ok, notes: [{ symbol: 'ZZZc', text: 'x' }] }), /not a listed/);
+  assert.throws(() => tools.publish_brief({ ...ok, notes: [{ symbol: 'AAAc', text: 'x', source_url: 'javascript:alert(1)' }] }), /https/);
+  assert.equal(out.brief, null);
+  tools.publish_brief({ ...ok, notes: [{ symbol: 'AAAc', text: 'x', source_url: 'https://example.com/a' }] });
+  assert.equal(out.brief.notes[0].source_url, 'https://example.com/a');
+  assert.deepEqual(out.steps.map((s) => s.tool), ['list_stocks', 'get_stock', 'get_stock', 'get_changes', 'publish_brief']);
+});
+
+test('analyst runs on news or after a day, not otherwise', () => {
+  const raw = [{ symbol: 'AAAc', name: 'Aaa', contract_address: '0x1', total_supply: 100, multiplier: 1, first_mint_date: '2026-11-24T11:00:00Z' }];
+  const one = build(raw, null, '2026-11-30T00:00:00Z');
+  assert.equal(needsAnalyst(one, null), true);
+  one.ai = { written_at: one.generated_at };
+  assert.equal(needsAnalyst(build(raw, one, '2026-11-30T06:00:00Z'), one), false);
+  assert.equal(needsAnalyst(build(raw, one, '2026-12-01T06:00:00Z'), one), true);
+  raw[0].total_supply = 200;
+  assert.equal(needsAnalyst(build(raw, one, '2026-11-30T06:00:00Z'), one), true);
+});
 
 const tok = (o) => ({ symbol: 'AAAc', name: 'Aaa Inc.', supply: 100, multiplier: 1, nav: 0, paused: [], ...o });
 

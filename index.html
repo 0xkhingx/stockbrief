@@ -29,6 +29,9 @@
   .lead .label { color:var(--tint); }
   .lead p { font-size:clamp(18px, 2.6vw, 24px); line-height:1.35; letter-spacing:-.01em; margin:0 0 12px; max-width:34em; }
   .lead p:last-child { margin:0; }
+  .lead p.head { font-size:clamp(24px, 4vw, 36px); line-height:1.15; letter-spacing:-.03em; margin-bottom:20px; }
+  .trace { margin-top:16px; } .trace summary { display:block; font-family:var(--mono); font-size:13px; text-transform:uppercase; }
+  .trace ol { margin:0; padding-left:20px; font-family:var(--mono); font-size:13px; word-break:break-word; }
   .lead p.label { font-size:12px; line-height:1.5; letter-spacing:0; }
   .stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:1px; background:var(--line); border:1px solid var(--line); margin-top:16px; }
   .stat { background:#fff; padding:16px; }
@@ -74,7 +77,17 @@
   </div>
   <div class="stats" id="stats"></div>
 
-  <section style="margin-top:48px">
+  <section id="ai" style="margin-top:48px" hidden>
+    <p class="label">The agent's notes</p>
+    <h2>Worth knowing</h2>
+    <ol class="feed" id="notes"></ol>
+    <details class="trace">
+      <summary>+ How the agent got here</summary>
+      <div class="body"><p>Each run, Claude chooses which stocks to look at and what to search for. These are the lookups it made for this brief.</p><ol id="steps"></ol></div>
+    </details>
+  </section>
+
+  <section>
     <p class="label">What changed</p>
     <h2>Feed</h2>
     <ol class="feed" id="feed"></ol>
@@ -91,7 +104,7 @@
   </section>
 </main>
 <footer>
-  <p>Stockbrief is an independent project. It is not affiliated with or endorsed by Coinbase or Base. Data comes from the public Tokenized Stocks API and is shown as published.</p>
+  <p>Stockbrief is an independent project. It is not affiliated with or endorsed by Coinbase or Base. Data comes from the public Tokenized Stocks API and is shown as published. The top brief and notes are written by an AI model and can contain mistakes; the figures in the feed and the per-stock briefs come straight from the data.</p>
   <p>Information only. Nothing here is financial advice, an offer, or a recommendation to buy, hold or sell any tokenized stock. Stockbrief holds no funds and executes no trades. Tokenized stocks are not available to persons in the U.S.</p>
 </footer>
 <script>
@@ -104,6 +117,17 @@ const num = (x) => x.toLocaleString('en-US', { maximumFractionDigits: 0 });
 fetch('data.json', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((d) => {
   $('when').textContent = 'Latest brief · ' + new Date(d.generated_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   $('lead').replaceChildren(...d.lead.map((s) => el('p', s)));
+  if (d.ai) {
+    $('when').textContent = 'Written by Claude · ' + new Date(d.ai.written_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+    $('lead').replaceChildren(el('p', d.ai.headline, 'head'), ...d.ai.paragraphs.map((s) => el('p', s)));
+    $('notes').replaceChildren(...d.ai.notes.map((n) => {
+      const li = el('li'); li.append(el('time', n.symbol), el('span', n.text + ' '));
+      if (n.source_url.startsWith('https://')) { const a = el('a', 'Source'); a.href = n.source_url; a.rel = 'noopener nofollow'; a.target = '_blank'; li.lastChild.append(a); }
+      return li;
+    }));
+    $('steps').replaceChildren(...d.ai.steps.map((s) => el('li', s.tool + ' ' + JSON.stringify(s.input))));
+    $('ai').hidden = false;
+  }
   $('stats').replaceChildren(...[[d.counts.registered, 'stocks registered'], [d.counts.live, 'with tokens in circulation'], [d.counts.priced, 'with a reference value']]
     .map(([n, l]) => { const s = el('div', null, 'stat'); s.append(el('b', num(n)), el('span', l)); return s; }));
 

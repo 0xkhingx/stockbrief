@@ -111,12 +111,29 @@ export function build(raw, prevData, at) {
   return { generated_at: at, counts: { registered: tokens.length, live: live.length, priced: priced.length }, lead, events, tokens };
 }
 
+// The model run costs money, so skip it when nothing new happened and the last brief is under a day old.
+export function needsAnalyst(data, prev) {
+  if (!prev?.ai) return true;
+  const seen = new Set((prev.events ?? []).map((e) => e.at + e.text));
+  return data.events.some((e) => !seen.has(e.at + e.text)) || Date.parse(data.generated_at) - Date.parse(prev.ai.written_at) > 864e5;
+}
+
 // Run: `node agent.mjs` fetches live; `node agent.mjs snapshot.json` uses a saved API response.
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const raw = process.argv[2] ? JSON.parse(await readFile(process.argv[2], 'utf8')).tokens : await fetchTokens();
   if (!raw.length) throw new Error('API returned no tokens; keeping the previous data.json');
   const prev = await readFile('data.json', 'utf8').then(JSON.parse, () => null);
   const data = build(raw, prev, new Date().toISOString());
+  data.ai = prev?.ai ?? null;
+  if (!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)) console.log('No Anthropic credential: template brief only.');
+  else if (needsAnalyst(data, prev)) {
+    try {
+      data.ai = await (await import('./analyst.mjs')).analyse(data, prev);
+      console.log(`Analyst: ${data.ai.headline} (${data.ai.steps.length} tool calls)`);
+    } catch (e) {
+      console.error(`Analyst failed, keeping the previous brief: ${e.message}`); // the data run must still publish
+    }
+  }
   await writeFile('data.json', JSON.stringify(data));
   console.log(data.lead.join('\n'));
 }
