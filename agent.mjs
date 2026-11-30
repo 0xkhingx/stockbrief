@@ -7,7 +7,7 @@ const API = 'https://api.coinbase.com/v1/tokenized-stocks';
 const MOVE = 0.05; // supply change worth reporting between runs
 
 const num = (x, d = 0) => x.toLocaleString('en-US', { maximumFractionDigits: d });
-const usd = (x) => '$' + num(x, x < 100 ? 2 : 0);
+const usd = (x) => (x >= 1e6 ? `$${num(x / 1e6, 1)} million` : '$' + num(x, x < 100 ? 2 : 0));
 const day = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const list = (a, max = 5) =>
